@@ -1,0 +1,75 @@
+name: Steam – load into BigQuery
+
+# Runs after each collector run, and can be started by hand (Actions > this workflow > Run).
+# Loads only the Drive files BigQuery doesn't have yet, so a missed run catches up next time.
+# Logs in to Google Cloud without a key (Workload Identity Federation, set up 3 Dec 2026).
+on:
+  workflow_run:
+    workflows: ["Steam reviews – daily collect"]
+    types: [completed]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read          # to see whether the collector actually ran or only skipped a slot
+  id-token: write        # keyless Google Cloud login
+
+concurrency:
+  group: bq-load
+  cancel-in-progress: false
+
+jobs:
+  load:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    steps:
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "${{ github.event_name }}" != "workflow_run" ]; then echo "go=1" >> "$GITHUB_OUTPUT"; exit 0; fi
+          N=$(gh api "repos/${{ github.repository }}/actions/runs/${{ github.event.workflow_run.id }}/jobs" \
+                --jq '[.jobs[] | select(.name == "collect" and .conclusion != "skipped")] | length')
+          if [ "${N:-0}" -gt 0 ]; then echo "go=1" >> "$GITHUB_OUTPUT"
+          else echo "::notice::Collector only skipped a slot - nothing new to load"; echo "go=0" >> "$GITHUB_OUTPUT"; fi
+
+      - if: steps.check.outputs.go == '1'
+        uses: actions/checkout@v4
+
+      - if: steps.check.outputs.go == '1'
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - if: steps.check.outputs.go == '1'
+        run: pip install -r requirements.txt "google-cloud-bigquery>=3.25" "db-dtypes>=1.2"
+
+      - if: steps.check.outputs.go == '1'
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: projects/195316608632/locations/global/workloadIdentityPools/github/providers/github-repos
+          service_account: github-loader@ai-brand-response.iam.gserviceaccount.com
+
+      - if: steps.check.outputs.go == '1'
+        name: Install rclone
+        run: curl -fsSL https://rclone.org/install.sh | sudo bash
+
+      - if: steps.check.outputs.go == '1'
+        name: Configure Drive (steam_reviews folder only)
+        env:
+          RCLONE_DRIVE_TOKEN: ${{ secrets.RCLONE_DRIVE_TOKEN }}
+        run: |
+          FOLDER_ID=$(python -c "import yaml;print(yaml.safe_load(open('config.yaml'))['drive']['root_folder_id'])")
+          mkdir -p ~/.config/rclone
+          {
+            echo "[steamdrive]"
+            echo "type = drive"
+            echo "scope = drive"
+            echo "root_folder_id = ${FOLDER_ID}"
+            echo "token = ${RCLONE_DRIVE_TOKEN}"
+          } > ~/.config/rclone/rclone.conf
+
+      - if: steps.check.outputs.go == '1'
+        name: Load new files into BigQuery
+        run: python -m loader.bq_load
