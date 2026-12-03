@@ -58,10 +58,11 @@ jobs:
       - if: steps.check.outputs.go == '1'
         name: Configure Drive (steam_reviews folder only)
         env:
-          RCLONE_DRIVE_TOKEN: ${{ secrets.RCLONE_DRIVE_TOKEN }}
-          RCLONE_DRIVE_TOKEN_OWN: ${{ secrets.RCLONE_DRIVE_TOKEN_OWN }}  # token made with Sam's own client
-          RCLONE_CLIENT_ID: ${{ secrets.RCLONE_CLIENT_ID }}          # Sam's own Drive client (3 Dec 2026)
-          RCLONE_CLIENT_SECRET: ${{ secrets.RCLONE_CLIENT_SECRET }}
+          # no RCLONE_ prefix here: rclone reads RCLONE_DRIVE_TOKEN as an override of the config token
+          DRIVE_TOKEN_OLD: ${{ secrets.RCLONE_DRIVE_TOKEN }}
+          DRIVE_TOKEN_OWN: ${{ secrets.RCLONE_DRIVE_TOKEN_OWN }}  # token made with Sam's own client
+          DRIVE_CLIENT_ID: ${{ secrets.RCLONE_CLIENT_ID }}          # Sam's own Drive client (3 Dec 2026)
+          DRIVE_CLIENT_SECRET: ${{ secrets.RCLONE_CLIENT_SECRET }}
         run: |
           FOLDER_ID=$(python -c "import yaml;print(yaml.safe_load(open('config.yaml'))['drive']['root_folder_id'])")
           mkdir -p ~/.config/rclone
@@ -71,35 +72,24 @@ jobs:
               echo "type = drive"
               echo "scope = drive"
               if [ "$2" = 1 ]; then
-                echo "client_id = ${RCLONE_CLIENT_ID}"
-                echo "client_secret = ${RCLONE_CLIENT_SECRET}"
+                echo "client_id = ${DRIVE_CLIENT_ID}"
+                echo "client_secret = ${DRIVE_CLIENT_SECRET}"
               fi
               echo "root_folder_id = ${FOLDER_ID}"
               echo "token = $1"
             } > ~/.config/rclone/rclone.conf
           }
-          # shape check only (no values): helps spot a swapped or mis-pasted secret
-          chk() { case "$2" in *[[:space:]]*) ws=yes;; *) ws=no;; esac; echo "$1: length ${#2}, has spaces/newlines: $ws, $3"; }
-          chk RCLONE_CLIENT_ID "$RCLONE_CLIENT_ID" "ends with .apps.googleusercontent.com: $([[ $RCLONE_CLIENT_ID == *.apps.googleusercontent.com ]] && echo yes || echo no)"
-          chk RCLONE_CLIENT_SECRET "$RCLONE_CLIENT_SECRET" "starts with GOCSPX-: $([[ $RCLONE_CLIENT_SECRET == GOCSPX-* ]] && echo yes || echo no)"
-          chk RCLONE_DRIVE_TOKEN_OWN "$RCLONE_DRIVE_TOKEN_OWN" "has refresh_token: $([[ $RCLONE_DRIVE_TOKEN_OWN == *refresh_token* ]] && echo yes || echo no)"
-          echo "RCLONE_DRIVE_TOKEN_OWN expiry: $(echo "$RCLONE_DRIVE_TOKEN_OWN" | grep -o '"expiry":"[^"]*"')"
-          echo "RCLONE_CLIENT_ID fingerprint: $(printf %s "$RCLONE_CLIENT_ID" | md5sum | cut -c1-8), starts $(printf %s "$RCLONE_CLIENT_ID" | cut -c1-13)"
-          RT=$(printf %s "$RCLONE_DRIVE_TOKEN_OWN" | python3 -c "import json,sys;print(json.load(sys.stdin).get('refresh_token',''))")
-          echo "Google says (own token refresh): $(curl -s https://oauth2.googleapis.com/token -d client_id="$RCLONE_CLIENT_ID" --data-urlencode client_secret="$RCLONE_CLIENT_SECRET" --data-urlencode refresh_token="$RT" -d grant_type=refresh_token | python3 -c "import json,sys;d=json.load(sys.stdin);print({k:v for k,v in d.items() if k in ('error','error_description')} or 'OK - refresh works')")"
-          echo "RCLONE_DRIVE_TOKEN (old) expiry: $(echo "$RCLONE_DRIVE_TOKEN" | grep -o '"expiry":"[^"]*"')"
           # Sam's own client + its token when they work; otherwise the old shared-client token
-          if [ -n "$RCLONE_CLIENT_ID" ] && [ -n "$RCLONE_DRIVE_TOKEN_OWN" ]; then
-            write_conf "$RCLONE_DRIVE_TOKEN_OWN" 1
-            if rclone lsf steamdrive: --max-depth 1 -vv > /tmp/own.log 2>&1; then
+          if [ -n "$DRIVE_CLIENT_ID" ] && [ -n "$DRIVE_TOKEN_OWN" ]; then
+            write_conf "$DRIVE_TOKEN_OWN" 1
+            if rclone lsf steamdrive: --max-depth 1 > /dev/null 2>&1; then
               echo "Drive: using Sam's own client id"
             else
-              grep -iE "error|oauth|token|client|refresh|expir|http" /tmp/own.log | grep -viE "access_token|refresh_token\":" | tail -15
               echo "::warning::Own Drive client/token rejected - falling back to the old token (check RCLONE_DRIVE_TOKEN_OWN / RCLONE_CLIENT_ID / RCLONE_CLIENT_SECRET)"
-              write_conf "$RCLONE_DRIVE_TOKEN" 0
+              write_conf "$DRIVE_TOKEN_OLD" 0
             fi
           else
-            write_conf "$RCLONE_DRIVE_TOKEN" 0
+            write_conf "$DRIVE_TOKEN_OLD" 0
           fi
           rclone lsf steamdrive: --max-depth 1 \
             || { echo "::error::rclone can't open the steam_reviews folder"; exit 1; }
