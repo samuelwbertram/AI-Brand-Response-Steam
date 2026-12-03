@@ -13,6 +13,8 @@ Left out on purpose: raw_json (a second copy of each review, about half the stor
 and author_hash.
 
 Run: python -m loader.bq_load          (needs Google credentials and the `steamdrive:` rclone remote)
+Local mode: BQ_LOCAL_DIR=data python -m loader.bq_load
+  loads the files a collector run just wrote, straight from its data/ folder (no Drive download).
 """
 import datetime as dt
 import os
@@ -35,6 +37,7 @@ REMOTE = os.environ.get("RCLONE_REMOTE", "steamdrive:")
 BATCH_FILES = int(os.environ.get("BQ_BATCH_FILES", "1500"))
 TIME_BUDGET_MIN = float(os.environ.get("BQ_TIME_BUDGET_MIN", "300"))
 ROOT = Path(__file__).resolve().parents[1]
+LOCAL = Path(os.environ["BQ_LOCAL_DIR"]).resolve() if os.environ.get("BQ_LOCAL_DIR") else None
 
 # BigQuery table <- Drive folder
 SOURCES = {
@@ -43,6 +46,8 @@ SOURCES = {
     "raw_daily_votes": "metrics",
     "raw_disappeared": "disappeared",
 }
+# Drive mode only takes files older than 7 h: newer ones belong to a collector run that loads
+# them itself at the end (local mode), so the two never load the same file.
 DROP = {"raw_json", "author_hash", "author_steamid"}
 EMPTY_LOG = "_empty_files"          # files with no rows (they never show up in a data table)
 
@@ -90,9 +95,15 @@ def loaded_files(table):
     return have
 
 
+def local_files(folder):
+    base = LOCAL / folder
+    return sorted(str(p.relative_to(LOCAL)).replace(os.sep, "/") for p in base.rglob("*.parquet")) \
+        if base.exists() else []
+
+
 def drive_files(folder):
     try:
-        out = rclone("lsf", "-R", "--fast-list", "--files-only", "--include", "*.parquet", f"{REMOTE}{folder}").stdout
+        out = rclone("lsf", "-R", "--fast-list", "--files-only", "--min-age", "7h", "--include", "*.parquet", f"{REMOTE}{folder}").stdout
     except subprocess.CalledProcessError as e:
         if "directory not found" in (e.stderr or ""):
             return []
@@ -167,14 +178,23 @@ def log_empty(table, rels):
 
 
 def load_folder(table, folder, tmp):
-    todo = sorted(set(drive_files(folder)) - loaded_files(table))
-    log(f"{table}: {len(todo)} new files on Drive")
+    found = local_files(folder) if LOCAL else drive_files(folder)
+    todo = sorted(set(found) - loaded_files(table))
+    log(f"{table}: {len(todo)} new files {'in ' + str(LOCAL) if LOCAL else 'on Drive'}")
     done_rows = 0
     for i in range(0, len(todo), BATCH_FILES):
         if out_of_time():
             log(f"{table}: time budget reached, {len(todo) - i} files left for the next run")
             return done_rows, False
         batch = todo[i:i + BATCH_FILES]
+        if LOCAL:
+            df, empty = read_batch(LOCAL, batch, table)
+            if df is not None:
+                append(df, table)
+                done_rows += len(df)
+            log_empty(table, empty)
+            log(f"{table}: {len(batch)} files, {0 if df is None else len(df)} rows")
+            continue
         local = tmp / table
         shutil.rmtree(local, ignore_errors=True)
         local.mkdir(parents=True)
@@ -194,8 +214,13 @@ def load_folder(table, folder, tmp):
 
 
 def load_games(tmp):
-    rclone("copy", f"{REMOTE}state/games.parquet", str(tmp))
-    df = pd.read_parquet(tmp / "games.parquet")
+    src = LOCAL / "state" / "games.parquet" if LOCAL else tmp / "games.parquet"
+    if LOCAL and not src.exists():
+        log("raw_games: no local games.parquet, left as is")
+        return
+    if not LOCAL:
+        rclone("copy", f"{REMOTE}state/games.parquet", str(tmp))
+    df = pd.read_parquet(src)
     df["_loaded_at"] = pd.Timestamp.now(tz="UTC")
     cfg = bigquery.LoadJobConfig(write_disposition="WRITE_TRUNCATE")
     client.load_table_from_dataframe(df, f"{DS}.raw_games", job_config=cfg).result()

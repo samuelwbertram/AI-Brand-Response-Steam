@@ -18,6 +18,7 @@ on:
 permissions:
   contents: read
   actions: read                   # lets a start slot see whether a run already happened
+  id-token: write                 # keyless Google Cloud login for the BigQuery load
 
 jobs:
   guard:                          # scheduled slots run only if no real run started in the last 11 hours
@@ -75,6 +76,8 @@ jobs:
       - name: Configure Drive (steam_reviews folder only)
         env:
           RCLONE_DRIVE_TOKEN: ${{ secrets.RCLONE_DRIVE_TOKEN }}
+          RCLONE_CLIENT_ID: ${{ secrets.RCLONE_CLIENT_ID }}          # Sam's own Drive client (3 Dec 2026)
+          RCLONE_CLIENT_SECRET: ${{ secrets.RCLONE_CLIENT_SECRET }}
         run: |
           if [ -z "$RCLONE_DRIVE_TOKEN" ]; then
             if [ "$MODE" = "smoke" ]; then
@@ -89,6 +92,10 @@ jobs:
             echo "[steamdrive]"
             echo "type = drive"
             echo "scope = drive"
+            if [ -n "$RCLONE_CLIENT_ID" ]; then
+              echo "client_id = ${RCLONE_CLIENT_ID}"
+              echo "client_secret = ${RCLONE_CLIENT_SECRET}"
+            fi
             echo "root_folder_id = ${FOLDER_ID}"
             echo "token = ${RCLONE_DRIVE_TOKEN}"
           } > ~/.config/rclone/rclone.conf
@@ -123,6 +130,23 @@ jobs:
               if [ -d "data/$d" ]; then rclone copy "data/$d" "steamdrive:$d" --drive-import-formats csv --drive-export-formats csv; fi
             done
           fi
+
+      - name: Log in to Google Cloud (BigQuery)
+        if: always() && env.MODE != 'smoke'
+        continue-on-error: true
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: projects/195316608632/locations/global/workloadIdentityPools/github/providers/github-repos
+          service_account: github-loader@ai-brand-response.iam.gserviceaccount.com
+
+      - name: Load this run into BigQuery (straight from data/, no Drive download)
+        if: always() && env.MODE != 'smoke'
+        continue-on-error: true      # never fails the collector; the separate loader catches up
+        env:
+          BQ_LOCAL_DIR: data
+        run: |
+          pip install -q "google-cloud-bigquery>=3.25" "db-dtypes>=1.2"
+          timeout 20m python -m loader.bq_load
 
       - name: Keep run log on GitHub too
         if: always()
