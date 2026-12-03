@@ -94,3 +94,64 @@ UNION ALL
 SELECT `date`, 'comments', COUNT(*), COUNT(DISTINCT _file) FROM `{ds}.raw_comments` GROUP BY `date`
 UNION ALL
 SELECT `date`, 'daily_votes', COUNT(*), COUNT(DISTINCT _file) FROM `{ds}.raw_daily_votes` GROUP BY `date`;
+
+-- p4b: brand responses to AI call-outs (one row per review thread with comments)
+--   reply_timing: did the developer's official reply come before or after the first flagged call-out?
+--   reply_changed_after_callout: the reply text changed or was removed after the call-out
+--     (only changes the collector saw, re-sweeps cover the last 90 days weekly)
+--   Limits: candidates are the keyword net, unchecked, a later reply need not answer the call-out,
+--   Steam stores the latest reply time, so an edit can look like a late reply,
+--   developer comments inside threads are not identified yet.
+CREATE OR REPLACE VIEW `{ds}.p4b_callout_threads` AS
+WITH c AS (
+  SELECT appid, recommendationid,
+         COUNT(*)                                                        AS comments,
+         COUNTIF(any_candidate)                                          AS callouts,
+         COUNTIF(any_candidate AND callout_target = 'developer_reply')   AS callouts_at_dev_reply,
+         COUNTIF(any_candidate AND callout_target = 'review_or_comment') AS callouts_at_review_or_comment,
+         MIN(IF(any_candidate, commented_at, NULL))                      AS first_callout_at,
+         MIN(commented_at)                                               AS first_comment_at
+  FROM `{ds}.comments`
+  GROUP BY appid, recommendationid
+),
+v AS (
+  SELECT recommendationid, developer_response, SAFE_CAST(snapshot_date AS DATE) AS seen_on,
+         LAG(developer_response) OVER (PARTITION BY recommendationid
+                                       ORDER BY snapshot_date, timestamp_updated) AS prev_response,
+         ROW_NUMBER() OVER (PARTITION BY recommendationid
+                            ORDER BY snapshot_date, timestamp_updated) AS version_no
+  FROM `{ds}.review_versions`
+),
+e AS (
+  SELECT recommendationid, MAX(seen_on) AS last_reply_change
+  FROM v
+  WHERE version_no > 1 AND prev_response IS NOT NULL
+    AND developer_response IS DISTINCT FROM prev_response
+  GROUP BY recommendationid
+)
+SELECT c.*, g.game, g.stratum, g.ai_disclosed,
+       r.voted_up, r.has_dev_reply, r.created_at AS review_created_at, r.dev_replied_at,
+       c.callouts > 0 AS has_callout,
+       CASE WHEN c.callouts = 0 THEN 'no call-out in thread'
+            WHEN r.dev_replied_at IS NULL THEN 'call-out, no developer reply'
+            WHEN r.dev_replied_at < c.first_callout_at THEN 'reply before call-out'
+            ELSE 'reply after call-out' END AS reply_timing,
+       IF(r.dev_replied_at >= c.first_callout_at,
+          TIMESTAMP_DIFF(r.dev_replied_at, c.first_callout_at, HOUR), NULL) AS hours_callout_to_reply,
+       IF(r.dev_replied_at >= c.first_comment_at,
+          TIMESTAMP_DIFF(r.dev_replied_at, c.first_comment_at, HOUR), NULL) AS hours_first_comment_to_reply,
+       COALESCE(e.last_reply_change >= DATE(c.first_callout_at), FALSE) AS reply_changed_after_callout
+FROM c
+JOIN `{ds}.reviews` r USING (appid, recommendationid)
+LEFT JOIN `{ds}.games` g USING (appid)
+LEFT JOIN e USING (recommendationid);
+
+-- p4b examples: each flagged call-out next to the review and the developer's reply
+CREATE OR REPLACE VIEW `{ds}.p4b_examples` AS
+SELECT t.game, t.reply_timing, t.reply_changed_after_callout,
+       c.commented_at, c.callout_target, c.comment_text AS callout_comment,
+       r.voted_up, r.review, r.developer_response, r.dev_replied_at
+FROM `{ds}.comments` c
+JOIN `{ds}.reviews` r USING (appid, recommendationid)
+JOIN `{ds}.p4b_callout_threads` t USING (appid, recommendationid)
+WHERE c.any_candidate;
