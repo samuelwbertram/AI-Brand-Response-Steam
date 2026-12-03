@@ -18,8 +18,9 @@ api:                            # api.steampowered.com (official reviews endpoin
   page_size: 100
   max_retries: 5
   backfill_start: "2022-01-01"  # earliest review date in the backfill
-  deep_backfill_start: "2010-01-01"  # once EVERY panel game reaches backfill_start, keep going back
-                                     # to here (all of Steam's reviews); set to null to turn off
+  deep_backfill_start: null  # off: Sam only wants reviews from late 2022 on (public AI). If set, once
+                             # EVERY panel game reaches backfill_start, the backfill keeps going back
+                             # to that date (e.g. "2010-01-01" for all of Steam's reviews)
   languages: ["all"]
 
 community:                      # steamcommunity.com comment threads (HTML, grey area)
