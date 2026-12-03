@@ -60,7 +60,11 @@ def out_of_time():
 
 
 def rclone(*args, **kw):
-    return subprocess.run(["rclone", *args], check=True, text=True, capture_output=True, **kw)
+    r = subprocess.run(["rclone", *args], text=True, capture_output=True, **kw)
+    if r.returncode != 0:
+        print(f"rclone {' '.join(args[:2])} failed:\n{r.stderr[-3000:]}", flush=True)
+        raise subprocess.CalledProcessError(r.returncode, r.args, r.stdout, r.stderr)
+    return r
 
 
 def table_exists(name):
