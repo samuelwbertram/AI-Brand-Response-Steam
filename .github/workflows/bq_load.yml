@@ -86,9 +86,10 @@ jobs:
           # Sam's own client + its token when they work; otherwise the old shared-client token
           if [ -n "$RCLONE_CLIENT_ID" ] && [ -n "$RCLONE_DRIVE_TOKEN_OWN" ]; then
             write_conf "$RCLONE_DRIVE_TOKEN_OWN" 1
-            if rclone lsf steamdrive: --max-depth 1 > /dev/null 2>&1; then
+            if rclone lsf steamdrive: --max-depth 1 -vv > /tmp/own.log 2>&1; then
               echo "Drive: using Sam's own client id"
             else
+              grep -iE "error|oauth|token|client|refresh|expir|http" /tmp/own.log | grep -viE "access_token|refresh_token\":" | tail -15
               echo "::warning::Own Drive client/token rejected - falling back to the old token (check RCLONE_DRIVE_TOKEN_OWN / RCLONE_CLIENT_ID / RCLONE_CLIENT_SECRET)"
               write_conf "$RCLONE_DRIVE_TOKEN" 0
             fi
