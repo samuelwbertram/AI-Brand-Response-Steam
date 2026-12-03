@@ -1,0 +1,25 @@
+name: Steam – export dashboard summary
+
+# Prints the dashboard summary numbers from BigQuery into the run log (run by hand).
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install "google-cloud-bigquery>=3.25" "db-dtypes>=1.2"
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: projects/195316608632/locations/global/workloadIdentityPools/github/providers/github-repos
+          service_account: github-loader@ai-brand-response.iam.gserviceaccount.com
+      - run: python -m loader.export_summary
