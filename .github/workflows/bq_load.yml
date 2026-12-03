@@ -84,6 +84,7 @@ jobs:
           chk RCLONE_CLIENT_SECRET "$RCLONE_CLIENT_SECRET" "starts with GOCSPX-: $([[ $RCLONE_CLIENT_SECRET == GOCSPX-* ]] && echo yes || echo no)"
           chk RCLONE_DRIVE_TOKEN_OWN "$RCLONE_DRIVE_TOKEN_OWN" "has refresh_token: $([[ $RCLONE_DRIVE_TOKEN_OWN == *refresh_token* ]] && echo yes || echo no)"
           echo "RCLONE_DRIVE_TOKEN_OWN expiry: $(echo "$RCLONE_DRIVE_TOKEN_OWN" | grep -o '"expiry":"[^"]*"')"
+          echo "RCLONE_CLIENT_ID fingerprint: $(printf %s "$RCLONE_CLIENT_ID" | md5sum | cut -c1-8), starts $(printf %s "$RCLONE_CLIENT_ID" | cut -c1-13)"
           echo "RCLONE_DRIVE_TOKEN (old) expiry: $(echo "$RCLONE_DRIVE_TOKEN" | grep -o '"expiry":"[^"]*"')"
           # Sam's own client + its token when they work; otherwise the old shared-client token
           if [ -n "$RCLONE_CLIENT_ID" ] && [ -n "$RCLONE_DRIVE_TOKEN_OWN" ]; then
