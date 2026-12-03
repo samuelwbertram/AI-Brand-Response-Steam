@@ -89,21 +89,31 @@ jobs:
           fi
           FOLDER_ID=$(python -c "import yaml;print(yaml.safe_load(open('config.yaml'))['drive']['root_folder_id'])")
           mkdir -p ~/.config/rclone
-          {
-            echo "[steamdrive]"
-            echo "type = drive"
-            echo "scope = drive"
-            # own client + its token when both exist; otherwise the old shared-client token
-            if [ -n "$RCLONE_CLIENT_ID" ] && [ -n "$RCLONE_DRIVE_TOKEN_OWN" ]; then
-              echo "client_id = ${RCLONE_CLIENT_ID}"
-              echo "client_secret = ${RCLONE_CLIENT_SECRET}"
+          write_conf() {   # $1 = token, $2 = 1 to use Sam's own client id
+            {
+              echo "[steamdrive]"
+              echo "type = drive"
+              echo "scope = drive"
+              if [ "$2" = 1 ]; then
+                echo "client_id = ${RCLONE_CLIENT_ID}"
+                echo "client_secret = ${RCLONE_CLIENT_SECRET}"
+              fi
               echo "root_folder_id = ${FOLDER_ID}"
-              echo "token = ${RCLONE_DRIVE_TOKEN_OWN}"
+              echo "token = $1"
+            } > ~/.config/rclone/rclone.conf
+          }
+          # Sam's own client + its token when they work; otherwise the old shared-client token
+          if [ -n "$RCLONE_CLIENT_ID" ] && [ -n "$RCLONE_DRIVE_TOKEN_OWN" ]; then
+            write_conf "$RCLONE_DRIVE_TOKEN_OWN" 1
+            if rclone lsf steamdrive: --max-depth 1 > /dev/null 2>&1; then
+              echo "Drive: using Sam's own client id"
             else
-              echo "root_folder_id = ${FOLDER_ID}"
-              echo "token = ${RCLONE_DRIVE_TOKEN}"
+              echo "::warning::Own Drive client/token rejected - falling back to the old token (check RCLONE_DRIVE_TOKEN_OWN / RCLONE_CLIENT_ID / RCLONE_CLIENT_SECRET)"
+              write_conf "$RCLONE_DRIVE_TOKEN" 0
             fi
-          } > ~/.config/rclone/rclone.conf
+          else
+            write_conf "$RCLONE_DRIVE_TOKEN" 0
+          fi
           rclone lsf steamdrive: --max-depth 1 > /dev/null \
             || { echo "::error::rclone can't open the steam_reviews folder - see TUTORIAL.md, step 3"; exit 1; }
 
