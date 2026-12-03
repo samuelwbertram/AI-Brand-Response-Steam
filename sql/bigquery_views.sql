@@ -199,8 +199,8 @@ LEFT JOIN `{ds}.games` g USING (appid);
 --   with baselines (reviews without a product call-out, comment threads without a call-out)
 CREATE OR REPLACE VIEW `{ds}.p4c_responses_by_target` AS
 SELECT 'Comment call-out' AS level,
-       CASE target WHEN 'review_or_comment' THEN 'Another user''s review or comment'
-                   WHEN 'developer_reply' THEN 'The developer''s reply'
+       CASE target WHEN 'review_or_comment' THEN "Another user's review or comment"
+                   WHEN 'developer_reply' THEN "The developer's reply"
                    WHEN 'game' THEN 'The game itself (in a comment)'
                    ELSE 'Unclear' END AS target,
        stratum, ai_disclosed,
