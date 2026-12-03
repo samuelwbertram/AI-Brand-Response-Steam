@@ -69,6 +69,9 @@ jobs:
             echo "root_folder_id = ${FOLDER_ID}"
             echo "token = ${RCLONE_DRIVE_TOKEN}"
           } > ~/.config/rclone/rclone.conf
+          echo "token length: ${#RCLONE_DRIVE_TOKEN}"
+          rclone lsf steamdrive: --max-depth 1 \
+            || { echo "::error::rclone can't open the steam_reviews folder"; exit 1; }
 
       - if: steps.check.outputs.go == '1'
         name: Load new files into BigQuery
