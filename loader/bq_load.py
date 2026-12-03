@@ -60,6 +60,8 @@ def out_of_time():
 
 
 def rclone(*args, **kw):
+    # gentle on Drive: rclone's shared client id is rate-limited hard
+    args = (*args, "--tpslimit", "8", "--retries", "10", "--low-level-retries", "30")
     r = subprocess.run(["rclone", *args], text=True, capture_output=True, **kw)
     if r.returncode != 0:
         print(f"rclone {' '.join(args[:2])} failed:\n{r.stderr[-3000:]}", flush=True)
@@ -90,7 +92,7 @@ def loaded_files(table):
 
 def drive_files(folder):
     try:
-        out = rclone("lsf", "-R", "--files-only", "--include", "*.parquet", f"{REMOTE}{folder}").stdout
+        out = rclone("lsf", "-R", "--fast-list", "--files-only", "--include", "*.parquet", f"{REMOTE}{folder}").stdout
     except subprocess.CalledProcessError as e:
         if "directory not found" in (e.stderr or ""):
             return []
@@ -180,7 +182,7 @@ def load_folder(table, folder, tmp):
         # rclone wants paths relative to the folder we copy from
         lst.write_text("\n".join(r.split("/", 1)[1] for r in batch) + "\n")
         rclone("copy", f"{REMOTE}{folder}", str(local / folder), "--files-from", str(lst),
-               "--transfers", "16", "--checkers", "16", "--drive-pacer-min-sleep", "10ms")
+               "--transfers", "8", "--checkers", "8")
         df, empty = read_batch(local, batch, table)
         if df is not None:
             append(df, table)
