@@ -18,6 +18,8 @@ api:                            # api.steampowered.com (official reviews endpoin
   page_size: 100
   max_retries: 5
   backfill_start: "2022-01-01"  # earliest review date in the backfill
+  deep_backfill_start: "2010-01-01"  # once EVERY panel game reaches backfill_start, keep going back
+                                     # to here (all of Steam's reviews); set to null to turn off
   languages: ["all"]
 
 community:                      # steamcommunity.com comment threads (HTML, grey area)

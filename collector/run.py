@@ -423,6 +423,13 @@ def collect_reviews(cfg, api, games, budget, log, parallel=False):
               "versions": 0, "metric_rows": 0, "disappeared": 0}
     bf_start = int(dt.datetime.fromisoformat(cfg["api"]["backfill_start"])
                    .replace(tzinfo=dt.timezone.utc).timestamp())
+    deep_cfg = cfg["api"].get("deep_backfill_start")
+    deep_start = int(dt.datetime.fromisoformat(deep_cfg).replace(tzinfo=dt.timezone.utc)
+                     .timestamp()) if deep_cfg else None
+    # The deep backfill (before backfill_start) only begins once every panel game has
+    # reached backfill_start, so the paper's 2022+ window always finishes first.
+    deep_open = bool(deep_start) and all(
+        prog.get(str(a), {}).get("backfill_done") for a in panel)
     t_now = now_ts()
 
     # One-off repairs: reviews whose text is missing from reviews/ (listed by the report's data
@@ -469,9 +476,17 @@ def collect_reviews(cfg, api, games, budget, log, parallel=False):
                     if done:
                         st.mark_gone(start, t_now - 86400, seen)
                         p["resweep_last"] = TODAY
-                else:
-                    if p.get("backfill_done"):
+                elif p.get("backfill_done"):
+                    if not deep_open or p.get("deep_backfill_done"):
                         continue
+                    done, cur, seen, c = pull_range(
+                        cfg, api, st, deep_start, bf_start - 1, api_deadline,
+                        max_calls=cfg.get("backfill_calls_per_game_per_run", 1500),
+                        cursor=p.get("deep_backfill_cursor", "*"))
+                    counts["deep_backfill_calls"] = counts.get("deep_backfill_calls", 0) + c
+                    p["deep_backfill_cursor"] = cur
+                    p["deep_backfill_done"] = bool(done)
+                else:
                     p.setdefault("backfill_end", t_now)
                     done, cur, seen, c = pull_range(
                         cfg, api, st, bf_start, p["backfill_end"], api_deadline,
@@ -499,6 +514,9 @@ def collect_reviews(cfg, api, games, budget, log, parallel=False):
     log["reviews"] = counts
     log["panel_summary"] = panel_summary(games)
     log["backfill_remaining"] = [a for a in panel if not prog.get(str(a), {}).get("backfill_done")]
+    log["deep_backfill_open"] = deep_open
+    log["deep_backfill_remaining"] = sum(
+        1 for a in panel if not prog.get(str(a), {}).get("deep_backfill_done"))
 
 
 # ---------------------------------------------------------------- threads
