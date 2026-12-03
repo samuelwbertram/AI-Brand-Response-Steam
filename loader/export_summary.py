@@ -75,6 +75,33 @@ Q = {
       FROM `{DS}.p4b_examples`
       WHERE developer_response IS NOT NULL AND callout_target IN ('developer_reply', 'review_or_comment')
       ORDER BY reply_timing, FARM_FINGERPRINT(callout_comment) LIMIT 24""",
+    "p4c_by_target": f"""
+      SELECT level, target, stratum, ai_disclosed, items, with_reply, reply_before, reply_after, median_hours_to_reply
+      FROM `{DS}.p4c_responses_by_target`""",
+    "product_weekly": f"""
+      SELECT FORMAT_DATE('%Y-%m-%d', DATE_TRUNC(DATE(created_at), WEEK(MONDAY))) AS week,
+             COUNT(*) AS reviews, COUNTIF(product_callout) AS product_callouts
+      FROM `{DS}.review_product_callouts` WHERE created_at >= '2024-01-01' GROUP BY week ORDER BY week""",
+    "product_by_game": f"""
+      SELECT game, ai_disclosed, stratum, COUNT(*) AS reviews, COUNTIF(product_callout) AS product_callouts,
+             COUNTIF(product_callout AND has_dev_reply) AS product_callouts_with_reply
+      FROM `{DS}.review_product_callouts` GROUP BY game, ai_disclosed, stratum
+      HAVING product_callouts >= 5 ORDER BY product_callouts DESC LIMIT 20""",
+    "product_examples": f"""
+      SELECT game, ai_disclosed, voted_up, FORMAT_TIMESTAMP('%Y-%m-%d', created_at) AS review_date,
+             FORMAT_TIMESTAMP('%Y-%m-%d', dev_replied_at) AS reply_date,
+             SUBSTR(review, 1, 260) AS review, SUBSTR(developer_response, 1, 260) AS developer_response
+      FROM `{DS}.review_product_callouts` WHERE product_callout
+      ORDER BY developer_response IS NULL, FARM_FINGERPRINT(CONCAT(game, SUBSTR(review, 1, 40))) LIMIT 16""",
+    "comment_examples_by_target": f"""
+      SELECT callout_target, game, FORMAT_TIMESTAMP('%Y-%m-%d', commented_at) AS callout_date,
+             FORMAT_TIMESTAMP('%Y-%m-%d', dev_replied_at) AS reply_date,
+             SUBSTR(callout_comment, 1, 220) AS callout_comment, SUBSTR(review, 1, 200) AS review,
+             SUBSTR(developer_response, 1, 220) AS developer_response
+      FROM `{DS}.p4b_examples`
+      WHERE callout_target IN ('review_or_comment', 'developer_reply', 'game')
+      QUALIFY ROW_NUMBER() OVER (PARTITION BY callout_target
+                                 ORDER BY developer_response IS NULL, FARM_FINGERPRINT(callout_comment)) <= 5""",
     "p6_health": f"""
       SELECT FORMAT_DATE('%Y-%m-%d', `date`) AS day, stream, rows_loaded
       FROM `{DS}.p6_collector_health` WHERE `date` >= DATE_SUB(CURRENT_DATE(), INTERVAL 30 DAY) ORDER BY day""",

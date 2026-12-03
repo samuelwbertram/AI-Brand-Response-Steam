@@ -155,3 +155,77 @@ FROM `{ds}.comments` c
 JOIN `{ds}.reviews` r USING (appid, recommendationid)
 JOIN `{ds}.p4b_callout_threads` t USING (appid, recommendationid)
 WHERE c.any_candidate;
+
+-- ---------------------------------------------------------------------------------------
+-- Call-outs by target, and how brands respond (added 3 Dec 2026)
+-- ---------------------------------------------------------------------------------------
+
+-- review_product_callouts: every panel review, with product_callout = the review itself calls the
+--   game AI-made (AI slop, AI art, voices, music, made with AI, generative AI ...).
+--   Reviews that also use game-AI or frame-generation words are left out, as in the comment net.
+--   Keyword candidates, unchecked.
+CREATE OR REPLACE VIEW `{ds}.review_product_callouts` AS
+SELECT r.appid, r.recommendationid, r.voted_up, r.created_at, r.has_dev_reply, r.dev_replied_at,
+       r.review, r.developer_response, g.game, g.stratum, g.ai_disclosed,
+       REGEXP_CONTAINS(r.review, r'(?i)\bai[- ]?(slop|generated|made|art|artwork|assets?|voices?|voice[- ]acting|music|images?|graphics|textures?|portraits?|written|writing|code|coded|content)\b|\b(made|created|generated|written|drawn|voiced|coded) (with|by|using) (an? )?(ai|chat ?gpt|midjourney|stable diffusion|generative ai)\b|\b(gen ?ai|generative ai|midjourney|stable diffusion)\b|\b(uses?|using|used) (gen(erative)? )?ai\b')
+       AND NOT REGEXP_CONTAINS(r.review, r'(?i)\b(frame ?gen(eration)?|dlss|fsr|xess|upscal(e|er|ing)|ai frames?|fake frames?)\b|\b(enemy|enemies|npc|npcs|companion|squad|teammate|opponent|ally|allied|bot) ai\b|\bai (is|are) (dumb|stupid|smart|brain ?dead|broken|aggressive|terrible|good|bad|great)\b|\bai (difficulty|director|pathing|behaviou?r|opponents?|enemies)\b')
+         AS product_callout
+FROM `{ds}.reviews` r
+JOIN `{ds}.games` g USING (appid)
+WHERE g.in_panel AND r.review IS NOT NULL;
+
+-- p4c_target_threads: one row per review thread and call-out target
+--   (another user's review or comment, the developer's reply, the game itself, unclear),
+--   with when the developer replied relative to the first call-out of that target.
+CREATE OR REPLACE VIEW `{ds}.p4c_target_threads` AS
+WITH t AS (
+  SELECT appid, recommendationid, COALESCE(callout_target, 'unclear') AS target,
+         MIN(commented_at) AS first_callout_at, COUNT(*) AS callouts
+  FROM `{ds}.comments`
+  WHERE any_candidate
+  GROUP BY appid, recommendationid, target
+)
+SELECT t.*, g.game, g.stratum, g.ai_disclosed, r.voted_up, r.has_dev_reply, r.dev_replied_at,
+       CASE WHEN r.dev_replied_at IS NULL THEN 'no developer reply'
+            WHEN r.dev_replied_at < t.first_callout_at THEN 'reply before call-out'
+            ELSE 'reply after call-out' END AS reply_timing,
+       IF(r.dev_replied_at >= t.first_callout_at,
+          TIMESTAMP_DIFF(r.dev_replied_at, t.first_callout_at, HOUR), NULL) AS hours_callout_to_reply
+FROM t
+JOIN `{ds}.reviews` r USING (appid, recommendationid)
+LEFT JOIN `{ds}.games` g USING (appid);
+
+-- p4c_responses_by_target: brand responses side by side for every call-out target,
+--   with baselines (reviews without a product call-out, comment threads without a call-out)
+CREATE OR REPLACE VIEW `{ds}.p4c_responses_by_target` AS
+SELECT 'Comment call-out' AS level,
+       CASE target WHEN 'review_or_comment' THEN 'Another user''s review or comment'
+                   WHEN 'developer_reply' THEN 'The developer''s reply'
+                   WHEN 'game' THEN 'The game itself (in a comment)'
+                   ELSE 'Unclear' END AS target,
+       stratum, ai_disclosed,
+       COUNT(*) AS items, COUNTIF(has_dev_reply) AS with_reply,
+       COUNTIF(reply_timing = 'reply before call-out') AS reply_before,
+       COUNTIF(reply_timing = 'reply after call-out') AS reply_after,
+       APPROX_QUANTILES(hours_callout_to_reply, 2 IGNORE NULLS)[OFFSET(1)] AS median_hours_to_reply
+FROM `{ds}.p4c_target_threads`
+GROUP BY target, stratum, ai_disclosed
+UNION ALL
+SELECT 'Review call-out', 'The game itself (in a review)', stratum, ai_disclosed,
+       COUNT(*), COUNTIF(has_dev_reply), 0, COUNTIF(has_dev_reply),
+       APPROX_QUANTILES(TIMESTAMP_DIFF(dev_replied_at, created_at, HOUR), 2 IGNORE NULLS)[OFFSET(1)]
+FROM `{ds}.review_product_callouts` WHERE product_callout
+GROUP BY stratum, ai_disclosed
+UNION ALL
+SELECT 'Baseline', 'Reviews without a product call-out', stratum, ai_disclosed,
+       COUNT(*), COUNTIF(has_dev_reply), 0, COUNTIF(has_dev_reply),
+       APPROX_QUANTILES(TIMESTAMP_DIFF(dev_replied_at, created_at, HOUR), 2 IGNORE NULLS)[OFFSET(1)]
+FROM `{ds}.review_product_callouts` WHERE NOT product_callout
+GROUP BY stratum, ai_disclosed
+UNION ALL
+SELECT 'Baseline', 'Comment threads without a call-out', stratum, ai_disclosed,
+       COUNT(*), COUNTIF(has_dev_reply),
+       COUNTIF(dev_replied_at < first_comment_at), COUNTIF(dev_replied_at >= first_comment_at),
+       APPROX_QUANTILES(hours_first_comment_to_reply, 2 IGNORE NULLS)[OFFSET(1)]
+FROM `{ds}.p4b_callout_threads` WHERE NOT has_callout
+GROUP BY stratum, ai_disclosed;
