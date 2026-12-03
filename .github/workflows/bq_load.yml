@@ -59,6 +59,7 @@ jobs:
         name: Configure Drive (steam_reviews folder only)
         env:
           RCLONE_DRIVE_TOKEN: ${{ secrets.RCLONE_DRIVE_TOKEN }}
+          RCLONE_DRIVE_TOKEN_OWN: ${{ secrets.RCLONE_DRIVE_TOKEN_OWN }}  # token made with Sam's own client
           RCLONE_CLIENT_ID: ${{ secrets.RCLONE_CLIENT_ID }}          # Sam's own Drive client (3 Dec 2026)
           RCLONE_CLIENT_SECRET: ${{ secrets.RCLONE_CLIENT_SECRET }}
         run: |
@@ -68,12 +69,16 @@ jobs:
             echo "[steamdrive]"
             echo "type = drive"
             echo "scope = drive"
-            if [ -n "$RCLONE_CLIENT_ID" ]; then
+            # own client + its token when both exist; otherwise the old shared-client token
+            if [ -n "$RCLONE_CLIENT_ID" ] && [ -n "$RCLONE_DRIVE_TOKEN_OWN" ]; then
               echo "client_id = ${RCLONE_CLIENT_ID}"
               echo "client_secret = ${RCLONE_CLIENT_SECRET}"
+              echo "root_folder_id = ${FOLDER_ID}"
+              echo "token = ${RCLONE_DRIVE_TOKEN_OWN}"
+            else
+              echo "root_folder_id = ${FOLDER_ID}"
+              echo "token = ${RCLONE_DRIVE_TOKEN}"
             fi
-            echo "root_folder_id = ${FOLDER_ID}"
-            echo "token = ${RCLONE_DRIVE_TOKEN}"
           } > ~/.config/rclone/rclone.conf
           echo "token length: ${#RCLONE_DRIVE_TOKEN}"
           rclone lsf steamdrive: --max-depth 1 \
